@@ -31,7 +31,7 @@ static_assert(SPACEGO_MAX_PULSE_MS>=100&&SPACEGO_MAX_PULSE_MS<=5000,"Relay pulse
 static constexpr uint8_t TFT_CS=15,TFT_DC=2,TFT_SCK=14,TFT_MISO=12,TFT_MOSI=13,TFT_BL=21;
 static constexpr uint16_t BLACK=0x0000,WHITE=0xffff,GREEN=0x074f,GREY=0xad75;
 static constexpr uint8_t RELAY_ON=SPACEGO_RELAY_ACTIVE_HIGH?HIGH:LOW,RELAY_OFF=SPACEGO_RELAY_ACTIVE_HIGH?LOW:HIGH;
-static const char* FW_VERSION="spacego-cyd-qr-1.0.0";
+static const char* FW_VERSION="spacego-cyd-qr-1.1.0";
 SPIClass screenSPI(HSPI);
 #ifdef SPACEGO_TFT_ST7789
 Adafruit_ST7789 tft(&screenSPI,TFT_CS,TFT_DC,-1);
@@ -47,13 +47,19 @@ bool nvsReady=false,qrReady=false,hasOpened=false;
 String deviceId,deviceSecret,registrationId,bootId,qrUrl,ackId;
 String wifiSsid,wifiPassword,enrollmentCode,serialLine;
 uint64_t lastSequence=0,ackSequence=0;
-uint32_t lastOpenMs=0,lastPollMs=0,lastWifiMs=0,lastErrorPaintMs=0,showOpenUntil=0,lastAckMs=0;
+uint32_t lastOpenMs=0,lastPollMs=0,lastWifiMs=0,lastErrorPaintMs=0,showOpenUntil=0,lastAckMs=0,lastWifiLogMs=0;
 String screenStatus;
 QRCode qr;
 uint8_t qrModules[4096];
 
 void relayOff(){portENTER_CRITICAL(&relayMux);gpio_set_level(static_cast<gpio_num_t>(SPACEGO_RELAY_GPIO),RELAY_OFF);relayActive=false;portEXIT_CRITICAL(&relayMux);}
 void relayTimeout(void*){relayOff();relayFinished=true;}
+void logWifiStatus(){
+ const wl_status_t status=WiFi.status();
+ Serial.printf("WIFI status=%d",static_cast<int>(status));
+ if(status==WL_CONNECTED)Serial.printf(" ip=%s rssi=%d dBm",WiFi.localIP().toString().c_str(),WiFi.RSSI());
+ Serial.println();
+}
 void line(const char* text,int16_t y,uint16_t color=WHITE){font.setForegroundColor(color);font.setCursor(12,y);font.print(text);}
 bool jpegBlock(int16_t x,int16_t y,uint16_t w,uint16_t h,uint16_t* pixels){if(y>=60)return false;tft.drawRGBBitmap(x,y,pixels,w,h);return true;}
 void brand(){tft.fillRect(0,0,240,62,BLACK);TJpgDec.drawJpg(9,-27,spacegoLogoJpg,sizeof(spacegoLogoJpg));}
@@ -178,12 +184,14 @@ void setup(){
  JsonDocument setup;deserializeJson(setup,prefs.getString("setup","{}"));wifiSsid=setup["ssid"]|SPACEGO_WIFI_SSID;wifiPassword=setup["password"]|SPACEGO_WIFI_PASSWORD;enrollmentCode=setup["enrollment_code"]|SPACEGO_ENROLLMENT_CODE;
  if(!qrUrl.isEmpty())qrReady=makeQr();screen("Подключение Wi-Fi");
  if(wifiSsid.isEmpty()){screen("Настройте через USB");return;}
- WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);WiFi.persistent(false);WiFi.begin(wifiSsid.c_str(),wifiPassword.c_str());configTime(0,0,"time.cloudflare.com","pool.ntp.org","time.google.com");
+ WiFi.mode(WIFI_STA);WiFi.setSleep(false);WiFi.setAutoReconnect(true);WiFi.persistent(false);Serial.println("Wi-Fi start (SSID/password omitted)");WiFi.begin(wifiSsid.c_str(),wifiPassword.c_str());configTime(0,0,"time.cloudflare.com","pool.ntp.org","time.google.com");
 }
 void loop(){
  if(nvsReady)serialSetup();
  if(!nvsReady||wifiSsid.isEmpty()){relayOff();delay(50);return;}
- if(WiFi.status()!=WL_CONNECTED){relayOff();if(millis()-lastWifiMs>10000){lastWifiMs=millis();WiFi.reconnect();screen("Нет подключения Wi-Fi");}delay(20);return;}
+ const uint32_t now=millis();
+ if(now-lastWifiLogMs>=5000){lastWifiLogMs=now;logWifiStatus();}
+ if(WiFi.status()!=WL_CONNECTED){relayOff();if(now-lastWifiMs>=15000){lastWifiMs=now;Serial.println("Wi-Fi retry");WiFi.reconnect();}screen("Нет подключения Wi-Fi");delay(20);return;}
  if(time(nullptr)<1735689600){relayOff();screen("Синхронизация времени");delay(20);return;}
  if(bootId.isEmpty())bootId=randomHex();
  if(deviceId.isEmpty()){if(millis()-lastPollMs>10000){lastPollMs=millis();registerDevice();}delay(20);return;}
@@ -192,3 +200,4 @@ void loop(){
  if(!relayActive&&ackId.isEmpty()&&millis()-lastPollMs>=SPACEGO_POLL_INTERVAL_MS){lastPollMs=millis();poll();}
  delay(10);
 }
+
