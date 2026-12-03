@@ -31,7 +31,7 @@ static_assert(SPACEGO_MAX_PULSE_MS>=100&&SPACEGO_MAX_PULSE_MS<=5000,"Relay pulse
 static constexpr uint8_t TFT_CS=15,TFT_DC=2,TFT_SCK=14,TFT_MISO=12,TFT_MOSI=13,TFT_BL=21;
 static constexpr uint16_t BLACK=0x0000,WHITE=0xffff,GREEN=0x074f,GREY=0xad75;
 static constexpr uint8_t RELAY_ON=SPACEGO_RELAY_ACTIVE_HIGH?HIGH:LOW,RELAY_OFF=SPACEGO_RELAY_ACTIVE_HIGH?LOW:HIGH;
-static const char* FW_VERSION="spacego-cyd-qr-1.1.2";
+static const char* FW_VERSION="spacego-cyd-qr-1.1.3";
 SPIClass screenSPI(HSPI);
 #ifdef SPACEGO_TFT_ST7789
 Adafruit_ST7789 tft(&screenSPI,TFT_CS,TFT_DC,-1);
@@ -86,11 +86,11 @@ int post(const String& path,const String& body,JsonDocument& response,bool authe
  if(WiFi.status()!=WL_CONNECTED||time(nullptr)<1735689600)return -1;
  const String origin=SPACEGO_BACKEND_ORIGIN;if(!origin.startsWith("https://")||origin.endsWith("/")||origin.indexOf('?',8)>=0)return -2;
  WiFiClientSecure tls;tls.setCACert(SPACEGO_TRUST_ROOTS);tls.setHandshakeTimeout(6);
- HTTPClient http;http.setConnectTimeout(5000);http.setTimeout(5000);http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+ HTTPClient http;http.setConnectTimeout(5000);http.setTimeout(5000);http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);const char* responseHeaders[]={"Content-Type"};http.collectHeaders(responseHeaders,1);
  if(!http.begin(tls,origin+path))return -3;http.addHeader("Content-Type","application/json");
  if(authenticated){String stamp=String(static_cast<uint32_t>(time(nullptr))),nonce=randomHex();http.addHeader("X-Spacego-Device",deviceId);http.addHeader("X-Spacego-Time",stamp);http.addHeader("X-Spacego-Nonce",nonce);http.addHeader("X-Spacego-Signature",signHmac(deviceSecret,requestCanonical(path,stamp,nonce,body)));}
  int code=http.POST(body);if(code<0)Serial.printf("HTTPS POST failed: %s (%d)\n",http.errorToString(code).c_str(),code);BoundedResponse result;
- if(code>0){int read=http.writeToStream(&result);if(read<0||result.overflow||deserializeJson(response,result.data,result.length))code=-4;}
+ if(code>0){const int httpStatus=code;int read=http.writeToStream(&result);if(read<0){Serial.printf("HTTP body read failed: status=%d bytes=%d expected=%d type=%s\n",httpStatus,read,http.getSize(),http.header("Content-Type").c_str());code=-4;}else if(result.overflow){Serial.printf("HTTP body too large: status=%d bytes>%u type=%s\n",httpStatus,static_cast<unsigned>(sizeof(httpResponseData)-1),http.header("Content-Type").c_str());code=-4;}else{const DeserializationError parseError=deserializeJson(response,result.data,result.length);if(parseError){Serial.printf("HTTP JSON parse failed: status=%d bytes=%u type=%s error=%s\n",httpStatus,static_cast<unsigned>(result.length),http.header("Content-Type").c_str(),parseError.c_str());code=-4;}}}
  http.end();return code;
 }
 
