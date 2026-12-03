@@ -31,7 +31,7 @@ static_assert(SPACEGO_MAX_PULSE_MS>=100&&SPACEGO_MAX_PULSE_MS<=5000,"Relay pulse
 static constexpr uint8_t TFT_CS=15,TFT_DC=2,TFT_SCK=14,TFT_MISO=12,TFT_MOSI=13,TFT_BL=21;
 static constexpr uint16_t BLACK=0x0000,WHITE=0xffff,GREEN=0x074f,GREY=0xad75;
 static constexpr uint8_t RELAY_ON=SPACEGO_RELAY_ACTIVE_HIGH?HIGH:LOW,RELAY_OFF=SPACEGO_RELAY_ACTIVE_HIGH?LOW:HIGH;
-static const char* FW_VERSION="spacego-cyd-qr-1.1.1";
+static const char* FW_VERSION="spacego-cyd-qr-1.1.2";
 SPIClass screenSPI(HSPI);
 #ifdef SPACEGO_TFT_ST7789
 Adafruit_ST7789 tft(&screenSPI,TFT_CS,TFT_DC,-1);
@@ -89,7 +89,7 @@ int post(const String& path,const String& body,JsonDocument& response,bool authe
  HTTPClient http;http.setConnectTimeout(5000);http.setTimeout(5000);http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
  if(!http.begin(tls,origin+path))return -3;http.addHeader("Content-Type","application/json");
  if(authenticated){String stamp=String(static_cast<uint32_t>(time(nullptr))),nonce=randomHex();http.addHeader("X-Spacego-Device",deviceId);http.addHeader("X-Spacego-Time",stamp);http.addHeader("X-Spacego-Nonce",nonce);http.addHeader("X-Spacego-Signature",signHmac(deviceSecret,requestCanonical(path,stamp,nonce,body)));}
- int code=http.POST(body);BoundedResponse result;
+ int code=http.POST(body);if(code<0)Serial.printf("HTTPS POST failed: %s (%d)\n",http.errorToString(code).c_str(),code);BoundedResponse result;
  if(code>0){int read=http.writeToStream(&result);if(read<0||result.overflow||deserializeJson(response,result.data,result.length))code=-4;}
  http.end();return code;
 }
@@ -100,7 +100,7 @@ bool registerDevice(){
  if(deviceSecret.length()!=64||registrationId.length()!=64){deviceSecret=randomHex();registrationId=randomHex();JsonDocument pending;pending["key"]=deviceSecret;pending["regid"]=registrationId;String value;serializeJson(pending,value);if(!saveString("pending",value)){screen("Ошибка хранилища");return false;}}
  if(enrollmentCode.length()!=64){screen("Нужен код подключения");return false;}
  JsonDocument request,response;request["enrollment_code"]=enrollmentCode;request["registration_id"]=registrationId;request["device_secret"]=deviceSecret;request["fw_version"]=FW_VERSION;String body;serializeJson(request,body);
- int status=post("/api/device/register",body,response,false);if(status!=200){screen(status==401?"Код истёк: обновите":"Регистрация недоступна");return false;}
+ int status=post("/api/device/register",body,response,false);Serial.printf("Registration HTTP status=%d\n",status);Serial.flush();if(status!=200){screen(status==401?"Код истёк: обновите":"Регистрация недоступна");return false;}
  const String id=response["device_id"]|"",url=response["qr_url"]|"";
  if(!id.startsWith("d_")||id.length()!=34||!url.startsWith("https://")||url.length()>180){screen("Ошибка ответа сервера");return false;}
  JsonDocument bundle;bundle["id"]=id;bundle["url"]=url;bundle["key"]=deviceSecret;bundle["regid"]=registrationId;String encoded;serializeJson(bundle,encoded);
