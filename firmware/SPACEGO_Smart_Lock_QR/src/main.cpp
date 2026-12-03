@@ -31,7 +31,7 @@ static_assert(SPACEGO_MAX_PULSE_MS>=100&&SPACEGO_MAX_PULSE_MS<=5000,"Relay pulse
 static constexpr uint8_t TFT_CS=15,TFT_DC=2,TFT_SCK=14,TFT_MISO=12,TFT_MOSI=13,TFT_BL=21;
 static constexpr uint16_t BLACK=0x0000,WHITE=0xffff,GREEN=0x074f,GREY=0xad75;
 static constexpr uint8_t RELAY_ON=SPACEGO_RELAY_ACTIVE_HIGH?HIGH:LOW,RELAY_OFF=SPACEGO_RELAY_ACTIVE_HIGH?LOW:HIGH;
-static const char* FW_VERSION="spacego-cyd-qr-1.1.0";
+static const char* FW_VERSION="spacego-cyd-qr-1.1.1";
 SPIClass screenSPI(HSPI);
 #ifdef SPACEGO_TFT_ST7789
 Adafruit_ST7789 tft(&screenSPI,TFT_CS,TFT_DC,-1);
@@ -51,6 +51,8 @@ uint32_t lastOpenMs=0,lastPollMs=0,lastWifiMs=0,lastErrorPaintMs=0,showOpenUntil
 String screenStatus;
 QRCode qr;
 uint8_t qrModules[4096];
+// Keep the bounded HTTP response buffer out of loopTask's limited stack.
+static char httpResponseData[4097];
 
 void relayOff(){portENTER_CRITICAL(&relayMux);gpio_set_level(static_cast<gpio_num_t>(SPACEGO_RELAY_GPIO),RELAY_OFF);relayActive=false;portEXIT_CRITICAL(&relayMux);}
 void relayTimeout(void*){relayOff();relayFinished=true;}
@@ -73,7 +75,8 @@ void screen(const String& status,bool opened=false){
 bool makeQr(){if(qrUrl.length()>180||!qrUrl.startsWith("https://"))return false;for(uint8_t v=3;v<=9;v++)if(qrcode_getBufferSize(v)<=sizeof(qrModules)&&qrcode_initText(&qr,qrModules,v,ECC_MEDIUM,qrUrl.c_str())==0)return true;return false;}
 
 class BoundedResponse:public Stream{
- public:char data[4097]={0};size_t length=0;bool overflow=false;
+ public:char* data=httpResponseData;size_t length=0;bool overflow=false;
+ BoundedResponse(){memset(data,0,sizeof(httpResponseData));}
  size_t write(uint8_t b)override{if(length>=4096){overflow=true;return 0;}data[length++]=b;data[length]=0;return 1;}
  size_t write(const uint8_t* src,size_t n)override{if(n>4096-length){overflow=true;return 0;}memcpy(data+length,src,n);length+=n;data[length]=0;return n;}
  int available()override{return 0;}int read()override{return -1;}int peek()override{return -1;}void flush()override{}
